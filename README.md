@@ -205,6 +205,16 @@ pnpm build
 - Use `src/userplugins`; do not copy the plugin into `src/plugins`.
 - This repository contains only plugin source code and public documentation.
 
+<!-- acknowledgements:start -->
+## Acknowledgements
+
+AutoReconnect was inspired by [VoiceRejoin](https://github.com/Equicord/Equicord/tree/main/src/equicordplugins/voiceRejoin) from **Equicord**, created by **omaw** and **Key**.
+
+I used the original plugin and appreciated the automatic rejoin concept, but I wanted the recovered call to also open on screen and needed more control over the reconnect process. AutoReconnect was created as an independent implementation with optional zero-delay reconnection, intentional-disconnect detection, server and private-call support, per-account persistence and manual recovery actions.
+
+Many thanks to omaw, Key and the Equicord contributors for their work and for inspiring this project.
+<!-- acknowledgements:end -->
+
 ## License
 
 GPL-3.0-or-later.
