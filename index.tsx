@@ -68,79 +68,124 @@ let wrappedDisconnect: VoiceActionsModule["disconnect"] | null = null;
 
 export const settings = definePluginSettings({
     reconnectOnStartup: {
+        get displayName() {
+            return t("Reconectar al iniciar", "Reconnect on Startup");
+        },
         type: OptionType.BOOLEAN,
-        description: t(
-            "Vuelve automáticamente a la última llamada al abrir Discord.",
-            "Automatically rejoin the last call when Discord opens."
-        ),
+        get description() {
+            return t(
+                "Vuelve automáticamente a la última llamada al abrir Discord.",
+                "Automatically rejoin the last call when Discord opens."
+            );
+        },
         default: true
     },
     reconnectAfterConnectionLoss: {
+        get displayName() {
+            return t("Reconectar tras perder conexión", "Reconnect after Connection Loss");
+        },
         type: OptionType.BOOLEAN,
-        description: t(
-            "Vuelve a entrar si Discord pierde la conexión o te expulsa temporalmente de la llamada.",
-            "Rejoin when Discord loses its connection or temporarily removes you from the call."
-        ),
+        get description() {
+            return t(
+                "Vuelve a entrar si Discord pierde la conexión o te expulsa temporalmente de la llamada.",
+                "Rejoin when Discord loses its connection or temporarily removes you from the call."
+            );
+        },
         default: true
     },
     openCallScreen: {
+        get displayName() {
+            return t("Abrir pantalla de llamada", "Open Call Screen");
+        },
         type: OptionType.BOOLEAN,
-        description: t(
-            "Al reconectar, abre en pantalla el canal de voz o la llamada privada/grupal.",
-            "Open the voice channel, private call, or group call after reconnecting."
-        ),
+        get description() {
+            return t(
+                "Al reconectar, abre en pantalla el canal de voz o la llamada privada/grupal.",
+                "Open the voice channel, private call, or group call after reconnecting."
+            );
+        },
         default: true
     },
     reconnectServerChannels: {
+        get displayName() {
+            return t("Canales de servidor", "Server Channels");
+        },
         type: OptionType.BOOLEAN,
-        description: t(
-            "Permite reconectar a canales de voz y escenarios de servidores.",
-            "Allow reconnecting to server voice channels and stages."
-        ),
+        get description() {
+            return t(
+                "Permite reconectar a canales de voz y escenarios de servidores.",
+                "Allow reconnecting to server voice channels and stages."
+            );
+        },
         default: true
     },
     reconnectPrivateCalls: {
+        get displayName() {
+            return t("Llamadas privadas", "Private Calls");
+        },
         type: OptionType.BOOLEAN,
-        description: t(
-            "Permite reconectar a llamadas privadas y llamadas de grupos.",
-            "Allow reconnecting to private and group calls."
-        ),
+        get description() {
+            return t(
+                "Permite reconectar a llamadas privadas y llamadas de grupos.",
+                "Allow reconnecting to private and group calls."
+            );
+        },
         default: true
     },
     useReconnectDelay: {
+        get displayName() {
+            return t("Usar retraso", "Use Reconnect Delay");
+        },
         type: OptionType.BOOLEAN,
-        description: t(
-            "Espera unos segundos antes de reconectar. Si está desactivado, reconecta tan pronto como Discord esté listo.",
-            "Wait a few seconds before reconnecting. When disabled, reconnect as soon as Discord is ready."
-        ),
+        get description() {
+            return t(
+                "Espera unos segundos antes de reconectar. Si está desactivado, reconecta tan pronto como Discord esté listo.",
+                "Wait a few seconds before reconnecting. When disabled, reconnect as soon as Discord is ready."
+            );
+        },
         default: true
     },
     reconnectDelay: {
+        get displayName() {
+            return t("Retraso de reconexión", "Reconnect Delay");
+        },
         type: OptionType.SLIDER,
-        description: t(
-            "Segundos de espera cuando el retraso de reconexión está activado.",
-            "Seconds to wait when the reconnect delay is enabled."
-        ),
+        get description() {
+            return t(
+                "Segundos de espera cuando el retraso de reconexión está activado.",
+                "Seconds to wait when the reconnect delay is enabled."
+            );
+        },
         markers: [1, 2, 3, 5, 8, 10, 15],
         default: 3,
         stickToMarkers: true
     },
     maxAttempts: {
+        get displayName() {
+            return t("Intentos máximos", "Maximum Attempts");
+        },
         type: OptionType.SLIDER,
-        description: t(
-            "Número máximo de intentos automáticos por pérdida de conexión.",
-            "Maximum number of automatic attempts after losing the connection."
-        ),
+        get description() {
+            return t(
+                "Número máximo de intentos automáticos por pérdida de conexión.",
+                "Maximum number of automatic attempts after losing the connection."
+            );
+        },
         markers: [1, 2, 3, 5, 8, 10],
         default: 5,
         stickToMarkers: true
     },
     showNotifications: {
+        get displayName() {
+            return t("Mostrar avisos", "Show Notifications");
+        },
         type: OptionType.BOOLEAN,
-        description: t(
-            "Muestra avisos al reconectar o cuando no sea posible hacerlo.",
-            "Show notifications after reconnecting or when reconnection is not possible."
-        ),
+        get description() {
+            return t(
+                "Muestra avisos al reconectar o cuando no sea posible hacerlo.",
+                "Show notifications after reconnecting or when reconnection is not possible."
+            );
+        },
         default: true
     }
 });
@@ -566,10 +611,12 @@ async function initialise() {
 
 export default definePlugin({
     name: "AutoReconnect",
-    description: t(
-        "Vuelve automáticamente a tu última llamada y la abre en pantalla.",
-        "Automatically rejoin your last call and open it on screen."
-    ),
+    get description() {
+        return t(
+            "Vuelve automáticamente a tu última llamada y la abre en pantalla.",
+            "Automatically rejoin your last call and open it on screen."
+        );
+    },
     authors: [{ name: "Feve", id: 0n }],
     tags: ["Voice", "Utility"],
     settings,
