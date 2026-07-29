@@ -19,6 +19,7 @@ import {
     Toasts,
     UserStore
 } from "@webpack/common";
+import { t } from "./i18n";
 
 interface VoiceActionsModule {
     selectVoiceChannel(channelId: string, ...args: unknown[]): unknown;
@@ -68,51 +69,78 @@ let wrappedDisconnect: VoiceActionsModule["disconnect"] | null = null;
 export const settings = definePluginSettings({
     reconnectOnStartup: {
         type: OptionType.BOOLEAN,
-        description: "Vuelve automáticamente a la última llamada al abrir Discord.",
+        description: t(
+            "Vuelve automáticamente a la última llamada al abrir Discord.",
+            "Automatically rejoin the last call when Discord opens."
+        ),
         default: true
     },
     reconnectAfterConnectionLoss: {
         type: OptionType.BOOLEAN,
-        description: "Vuelve a entrar si Discord pierde la conexión o te expulsa temporalmente de la llamada.",
+        description: t(
+            "Vuelve a entrar si Discord pierde la conexión o te expulsa temporalmente de la llamada.",
+            "Rejoin when Discord loses its connection or temporarily removes you from the call."
+        ),
         default: true
     },
     openCallScreen: {
         type: OptionType.BOOLEAN,
-        description: "Al reconectar, abre en pantalla el canal de voz o la llamada privada/grupal.",
+        description: t(
+            "Al reconectar, abre en pantalla el canal de voz o la llamada privada/grupal.",
+            "Open the voice channel, private call, or group call after reconnecting."
+        ),
         default: true
     },
     reconnectServerChannels: {
         type: OptionType.BOOLEAN,
-        description: "Permite reconectar a canales de voz y escenarios de servidores.",
+        description: t(
+            "Permite reconectar a canales de voz y escenarios de servidores.",
+            "Allow reconnecting to server voice channels and stages."
+        ),
         default: true
     },
     reconnectPrivateCalls: {
         type: OptionType.BOOLEAN,
-        description: "Permite reconectar a llamadas privadas y llamadas de grupos.",
+        description: t(
+            "Permite reconectar a llamadas privadas y llamadas de grupos.",
+            "Allow reconnecting to private and group calls."
+        ),
         default: true
     },
     useReconnectDelay: {
         type: OptionType.BOOLEAN,
-        description: "Espera unos segundos antes de reconectar. Si está desactivado, reconecta tan pronto como Discord esté listo.",
+        description: t(
+            "Espera unos segundos antes de reconectar. Si está desactivado, reconecta tan pronto como Discord esté listo.",
+            "Wait a few seconds before reconnecting. When disabled, reconnect as soon as Discord is ready."
+        ),
         default: true
     },
     reconnectDelay: {
         type: OptionType.SLIDER,
-        description: "Segundos de espera cuando el retraso de reconexión está activado.",
+        description: t(
+            "Segundos de espera cuando el retraso de reconexión está activado.",
+            "Seconds to wait when the reconnect delay is enabled."
+        ),
         markers: [1, 2, 3, 5, 8, 10, 15],
         default: 3,
         stickToMarkers: true
     },
     maxAttempts: {
         type: OptionType.SLIDER,
-        description: "Número máximo de intentos automáticos por pérdida de conexión.",
+        description: t(
+            "Número máximo de intentos automáticos por pérdida de conexión.",
+            "Maximum number of automatic attempts after losing the connection."
+        ),
         markers: [1, 2, 3, 5, 8, 10],
         default: 5,
         stickToMarkers: true
     },
     showNotifications: {
         type: OptionType.BOOLEAN,
-        description: "Muestra avisos al reconectar o cuando no sea posible hacerlo.",
+        description: t(
+            "Muestra avisos al reconectar o cuando no sea posible hacerlo.",
+            "Show notifications after reconnecting or when reconnection is not possible."
+        ),
         default: true
     }
 });
@@ -152,6 +180,20 @@ function isTargetAllowed(target: StoredVoiceTarget): boolean {
     return target.privateCall
         ? settings.store.reconnectPrivateCalls
         : settings.store.reconnectServerChannels;
+}
+
+function targetDisplayName(target: StoredVoiceTarget): string {
+    const name = target.channelName.trim();
+
+    if (name === "canal de voz" || name === "voice channel") {
+        return t("canal de voz", "voice channel");
+    }
+
+    if (name === "llamada privada" || name === "private call") {
+        return t("llamada privada", "private call");
+    }
+
+    return target.channelName;
 }
 
 function notify(message: string, type = Toasts.Type.MESSAGE) {
@@ -236,8 +278,8 @@ async function rememberVoiceChannel(channelId: string) {
         channelName: typeof channel.name === "string" && channel.name
             ? channel.name
             : guildId
-                ? "canal de voz"
-                : "llamada privada",
+                ? "voice channel"
+                : "private call",
         privateCall: guildId === null,
         armed: true,
         updatedAt: Date.now()
@@ -268,7 +310,13 @@ async function forgetStoredTarget(showConfirmation = true) {
     }
 
     if (showConfirmation) {
-        notify("AutoReconnect ha olvidado la última llamada.", Toasts.Type.SUCCESS);
+        notify(
+            t(
+                "AutoReconnect ha olvidado la última llamada.",
+                "AutoReconnect forgot the last call."
+            ),
+            Toasts.Type.SUCCESS
+        );
     }
 }
 
@@ -380,7 +428,10 @@ async function reconnect(reason: ReconnectReason) {
 
         if (reconnectAttempts === 1) {
             notify(
-                "AutoReconnect todavía no encuentra la última llamada. Volverá a intentarlo.",
+                t(
+                    "AutoReconnect todavía no encuentra la última llamada. Volverá a intentarlo.",
+                    "AutoReconnect cannot find the last call yet. It will try again."
+                ),
                 Toasts.Type.FAILURE
             );
         }
@@ -405,7 +456,13 @@ async function reconnect(reason: ReconnectReason) {
         const joined = await waitForVoiceJoin(target.channelId);
         if (!joined) {
             if (reason === "manual") {
-                notify("No se pudo volver a la última llamada.", Toasts.Type.FAILURE);
+                notify(
+                    t(
+                        "No se pudo volver a la última llamada.",
+                        "The last call could not be rejoined."
+                    ),
+                    Toasts.Type.FAILURE
+                );
             }
             return false;
         }
@@ -417,8 +474,12 @@ async function reconnect(reason: ReconnectReason) {
         await rememberVoiceChannel(target.channelId);
         enforceTargetOnScreen(target);
 
+        const channelName = targetDisplayName(target);
         notify(
-            `Reconectado a ${target.channelName}.`,
+            t(
+                `Reconectado a ${channelName}.`,
+                `Reconnected to ${channelName}.`
+            ),
             Toasts.Type.SUCCESS
         );
 
@@ -427,7 +488,13 @@ async function reconnect(reason: ReconnectReason) {
         logger.error("Falló la reconexión:", error);
 
         if (reason === "manual") {
-            notify("No se pudo volver a la última llamada.", Toasts.Type.FAILURE);
+            notify(
+                    t(
+                        "No se pudo volver a la última llamada.",
+                        "The last call could not be rejoined."
+                    ),
+                    Toasts.Type.FAILURE
+                );
         }
 
         return false;
@@ -499,19 +566,22 @@ async function initialise() {
 
 export default definePlugin({
     name: "AutoReconnect",
-    description: "Vuelve automáticamente a tu última llamada y la abre en pantalla.",
+    description: t(
+        "Vuelve automáticamente a tu última llamada y la abre en pantalla.",
+        "Automatically rejoin your last call and open it on screen."
+    ),
     authors: [{ name: "Feve", id: 0n }],
     tags: ["Voice", "Utility"],
     settings,
     requiresRestart: false,
 
     toolboxActions: {
-        "Reconectar a la última llamada": () => {
+        [t("Reconectar a la última llamada", "Reconnect to the last call")]: () => {
             reconnectAttempts = 0;
             nextAllowedAttemptAt = 0;
             void reconnect("manual");
         },
-        "Olvidar la última llamada": () => {
+        [t("Olvidar la última llamada", "Forget the last call")]: () => {
             void forgetStoredTarget();
         }
     },
