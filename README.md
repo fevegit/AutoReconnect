@@ -218,17 +218,3 @@ Many thanks to omaw, Key and the Equicord contributors for their work and for in
 ## License
 
 GPL-3.0-or-later.
-
-<!-- spanish-documentation:start -->
-## Documentación en español
-
-**AutoReconnect** vuelve automáticamente a la última llamada o canal de voz cuando Discord arranca o pierde temporalmente la conexión.
-
-### Funciones
-
-- Reconexión al iniciar Discord.
-- Recuperación tras una pérdida de conexión.
-- Compatibilidad con canales de servidor, escenarios y llamadas privadas o grupales.
-- Retraso e intentos máximos configurables.
-- Interfaz automática en español o inglés según el idioma de Discord.
-<!-- spanish-documentation:end -->
