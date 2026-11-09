@@ -8,17 +8,53 @@
 import { del, get, set } from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
-import definePlugin, { OptionType } from "@utils/types";
+import definePlugin, { OptionType, type PluginSettingComponentProps, PluginNative } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import {
     ChannelRouter,
     ChannelStore,
     NavigationRouter,
     SelectedChannelStore,
-    showToast,
-    Toasts,
+    showToast as nativeShowToast,
+    useEffect,
+    useRef,
+    useState,
     UserStore
 } from "@webpack/common";
+
+const Toasts = {
+    Type: {
+        MESSAGE: "message",
+        SUCCESS: "success",
+        FAILURE: "critical",
+        ERROR: "critical"
+    }
+};
+
+function showToast(
+    message: string,
+    type: string = Toasts.Type.MESSAGE,
+    options?: { duration?: number }
+) {
+    const payload: {
+        text: string;
+        variant?: "success" | "critical";
+        duration?: number;
+    } = { text: message };
+
+    if (type === Toasts.Type.SUCCESS) {
+        payload.variant = "success";
+    } else if (type === Toasts.Type.FAILURE) {
+        payload.variant = "critical";
+    }
+
+    if (options?.duration !== undefined) {
+        payload.duration = options.duration;
+    }
+
+    nativeShowToast(payload);
+}
+
 import { t } from "./i18n";
 
 interface VoiceActionsModule {
@@ -43,13 +79,15 @@ interface StoredVoiceTarget {
 
 type ReconnectReason = "startup" | "connection-loss" | "manual";
 
+const Native = VencordNative.pluginHelpers.AutoReconnect as PluginNative<typeof import("./native")>;
+
 const logger = new Logger("AutoReconnect");
 const VoiceActions = findByPropsLazy("selectVoiceChannel", "disconnect") as VoiceActionsModule;
 const ConnectionStore = findByPropsLazy("isConnected", "isConnecting") as ConnectionStoreModule;
 
 const STORAGE_PREFIX = "AutoReconnect:lastVoiceTarget";
-const MONITOR_INTERVAL_MS = 1500;
-const VERIFY_JOIN_DELAY_MS = 1800;
+const MONITOR_INTERVAL_MS = 250;
+const LAST_ACTIVITY_PERSIST_INTERVAL_MS = 15000;
 
 let started = false;
 let monitorTimer = 0;
@@ -61,6 +99,7 @@ let lastObservedChannelId: string | null = null;
 let reconnectAttempts = 0;
 let nextAllowedAttemptAt = 0;
 let suppressReconnectUntil = 0;
+let lastActivityPersistedAt = 0;
 let internalDisconnect = false;
 
 let originalDisconnect: VoiceActionsModule["disconnect"] | null = null;
@@ -92,6 +131,11 @@ export const settings = definePluginSettings({
             );
         },
         default: true
+    },
+    maxReconnectAgeSeconds: {
+        type: OptionType.COMPONENT,
+        component: ReconnectWindowSetting,
+        default: 600
     },
     openCallScreen: {
         get displayName() {
@@ -190,6 +234,284 @@ export const settings = definePluginSettings({
     }
 });
 
+const RECONNECT_WINDOW_PRESETS = [600, 1200, 1800, 2400] as const;
+
+function normaliseReconnectDuration(value: number): number {
+    if (!Number.isFinite(value)) return 600;
+    return Math.max(1, Math.floor(value));
+}
+
+function splitReconnectDuration(totalSeconds: number) {
+    const total = normaliseReconnectDuration(totalSeconds);
+
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+
+    return { days, hours, minutes, seconds };
+}
+
+function formatReconnectDuration(totalSeconds: number): string {
+    const { days, hours, minutes, seconds } = splitReconnectDuration(totalSeconds);
+    const parts: string[] = [];
+
+    if (days) parts.push(`${days} d`);
+    if (hours) parts.push(`${hours} h`);
+    if (minutes) parts.push(`${minutes} min`);
+    if (seconds) parts.push(`${seconds} s`);
+
+    return parts.join(" ") || "1 s";
+}
+
+function DurationInput({
+    label,
+    value,
+    onChange
+}: {
+    label: string;
+    value: number;
+    onChange(value: number): void;
+}) {
+    return (
+        <label
+            style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+                flex: "1 1 88px",
+                minWidth: "78px"
+            }}
+        >
+            <span
+                style={{
+                    color: "var(--text-muted)",
+                    fontSize: "12px",
+                    fontWeight: 600
+                }}
+            >
+                {label}
+            </span>
+
+            <input
+                type="number"
+                min={0}
+                step={1}
+                value={value}
+                onChange={event => {
+                    const parsed = Number(event.currentTarget.value);
+                    const next = Number.isFinite(parsed)
+                        ? Math.max(0, Math.floor(parsed))
+                        : 0;
+
+                    onChange(next);
+                }}
+                style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "9px 10px",
+                    borderRadius: "7px",
+                    border: "1px solid var(--background-modifier-accent)",
+                    background: "var(--input-background)",
+                    color: "var(--text-normal)",
+                    fontSize: "14px",
+                    outline: "none"
+                }}
+            />
+        </label>
+    );
+}
+
+function ReconnectWindowSetting({ setValue }: PluginSettingComponentProps) {
+    const initialSeconds = normaliseReconnectDuration(
+        Number(settings.store.maxReconnectAgeSeconds)
+    );
+
+    const [localSeconds, setLocalSeconds] = useState(initialSeconds);
+    const persistTimer = useRef<number | null>(null);
+
+    const parts = splitReconnectDuration(localSeconds);
+
+    const updateValue = (value: number) => {
+        const next = normaliseReconnectDuration(value);
+
+        // Actualizacion visual inmediata.
+        setLocalSeconds(next);
+
+        // Evita escribir al store en cada tecla/click.
+        if (persistTimer.current !== null) {
+            window.clearTimeout(persistTimer.current);
+        }
+
+        persistTimer.current = window.setTimeout(() => {
+            persistTimer.current = null;
+            setValue(next);
+        }, 80);
+    };
+
+    useEffect(() => {
+        return () => {
+            if (persistTimer.current !== null) {
+                window.clearTimeout(persistTimer.current);
+            }
+        };
+    }, []);
+
+    const updatePart = (
+        part: "days" | "hours" | "minutes" | "seconds",
+        value: number
+    ) => {
+        const next = {
+            ...parts,
+            [part]: Math.max(0, Math.floor(value))
+        };
+
+        const nextTotal =
+            next.days * 86400
+            + next.hours * 3600
+            + next.minutes * 60
+            + next.seconds;
+
+        updateValue(Math.max(1, nextTotal));
+    };
+
+    return (
+        <div
+            style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "12px",
+                padding: "14px",
+                marginBottom: "16px",
+                borderRadius: "10px",
+                background: "var(--background-secondary)"
+            }}
+        >
+            <div>
+                <div
+                    style={{
+                        color: "var(--header-primary)",
+                        fontSize: "16px",
+                        fontWeight: 600,
+                        marginBottom: "4px"
+                    }}
+                >
+                    {t(
+                        "Tiempo máximo para reconectar",
+                        "Maximum Reconnect Time"
+                    )}
+                </div>
+
+                <div
+                    style={{
+                        color: "var(--text-muted)",
+                        fontSize: "13px",
+                        lineHeight: "18px"
+                    }}
+                >
+                    {t(
+                        "Tiempo máximo que puede pasar desde que sales de una llamada antes de que AutoReconnect deje de volver automáticamente.",
+                        "Maximum time that may pass after leaving a call before AutoReconnect stops automatically rejoining."
+                    )}
+                </div>
+            </div>
+
+            <div
+                style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: "8px"
+                }}
+            >
+                {RECONNECT_WINDOW_PRESETS.map(seconds => {
+                    const selected = localSeconds === seconds;
+
+                    return (
+                        <button
+                            key={seconds}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => updateValue(seconds)}
+                            style={{
+                                minWidth: "82px",
+                                padding: "8px 14px",
+                                borderRadius: "7px",
+                                border: selected
+                                    ? "1px solid var(--brand-500)"
+                                    : "1px solid var(--background-modifier-accent)",
+                                background: selected
+                                    ? "var(--brand-500)"
+                                    : "var(--background-modifier-hover)",
+                                color: selected
+                                    ? "white"
+                                    : "var(--text-normal)",
+                                fontWeight: 600,
+                                cursor: "pointer"
+                            }}
+                        >
+                            {seconds / 60} min
+                        </button>
+                    );
+                })}
+            </div>
+
+            <div
+                style={{
+                    color: "var(--header-secondary)",
+                    fontSize: "13px",
+                    fontWeight: 600
+                }}
+            >
+                {t("Duración personalizada", "Custom Duration")}
+            </div>
+
+            <div
+                style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: "10px"
+                }}
+            >
+                <DurationInput
+                    label={t("Días", "Days")}
+                    value={parts.days}
+                    onChange={value => updatePart("days", value)}
+                />
+
+                <DurationInput
+                    label={t("Horas", "Hours")}
+                    value={parts.hours}
+                    onChange={value => updatePart("hours", value)}
+                />
+
+                <DurationInput
+                    label={t("Minutos", "Minutes")}
+                    value={parts.minutes}
+                    onChange={value => updatePart("minutes", value)}
+                />
+
+                <DurationInput
+                    label={t("Segundos", "Seconds")}
+                    value={parts.seconds}
+                    onChange={value => updatePart("seconds", value)}
+                />
+            </div>
+
+            <div
+                style={{
+                    color: "var(--text-muted)",
+                    fontSize: "12px"
+                }}
+            >
+                {t("Duración efectiva", "Effective Duration")}:{" "}
+                <strong style={{ color: "var(--text-normal)" }}>
+                    {formatReconnectDuration(localSeconds)}
+                </strong>
+            </div>
+        </div>
+    );
+}
+
 function currentUserId(): string | null {
     return UserStore.getCurrentUser?.()?.id ?? null;
 }
@@ -244,6 +566,17 @@ function targetDisplayName(target: StoredVoiceTarget): string {
 function notify(message: string, type = Toasts.Type.MESSAGE) {
     if (!settings.store.showNotifications) return;
     showToast(message, type);
+}
+
+function configuredMaxReconnectAgeMs(): number {
+    return normaliseReconnectDuration(
+        Number(settings.store.maxReconnectAgeSeconds)
+    ) * 1000;
+}
+
+function isAutomaticReconnectFresh(target: StoredVoiceTarget): boolean {
+    const elapsed = Math.max(0, Date.now() - target.updatedAt);
+    return elapsed <= configuredMaxReconnectAgeMs();
 }
 
 function configuredReconnectDelayMs(): number {
@@ -331,6 +664,15 @@ async function rememberVoiceChannel(channelId: string) {
     };
 
     await saveTarget(target);
+}
+
+function markVoiceDisconnected() {
+    if (!loadedTarget?.armed) return;
+
+    void saveTarget({
+        ...loadedTarget,
+        updatedAt: Date.now()
+    });
 }
 
 async function disarmStoredTarget() {
@@ -424,6 +766,7 @@ function cancelScheduledReconnect() {
 function scheduleReconnect(reason: ReconnectReason, delayMs?: number) {
     if (!started || reconnecting || reconnectTimer) return;
     if (!loadedTarget?.armed || !isTargetAllowed(loadedTarget)) return;
+    if (reason !== "manual" && !isAutomaticReconnectFresh(loadedTarget)) return;
     if (Date.now() < suppressReconnectUntil) return;
     if (getCurrentVoiceChannelId()) return;
 
@@ -437,18 +780,39 @@ function scheduleReconnect(reason: ReconnectReason, delayMs?: number) {
 }
 
 async function waitForVoiceJoin(channelId: string): Promise<boolean> {
-    await new Promise(resolve => window.setTimeout(resolve, VERIFY_JOIN_DELAY_MS));
+    const timeoutMs = settings.store.useReconnectDelay
+        ? 1800
+        : 300;
+
+    const deadline = Date.now() + timeoutMs;
+
+    do {
+        if (getCurrentVoiceChannelId() === channelId) {
+            return true;
+        }
+
+        await new Promise(resolve =>
+            window.setTimeout(resolve, 25)
+        );
+    } while (Date.now() < deadline);
+
     return getCurrentVoiceChannelId() === channelId;
 }
-
 async function reconnect(reason: ReconnectReason) {
     if (!started || reconnecting) return false;
     if (Date.now() < suppressReconnectUntil) return false;
-    if (!isDiscordConnected()) return false;
+    if (!isDiscordConnected()) {
+        if (reason !== "manual" && !settings.store.useReconnectDelay) {
+            scheduleReconnect(reason, 100);
+        }
+
+        return false;
+    }
 
     const currentChannelId = getCurrentVoiceChannelId();
     if (currentChannelId) {
         lastObservedChannelId = currentChannelId;
+        lastActivityPersistedAt = Date.now();
         await rememberVoiceChannel(currentChannelId);
         return true;
     }
@@ -462,6 +826,10 @@ async function reconnect(reason: ReconnectReason) {
         return false;
     }
 
+    if (reason !== "manual" && !isAutomaticReconnectFresh(target)) {
+        return false;
+    }
+
     if (reason !== "manual" && reconnectAttempts >= Number(settings.store.maxAttempts)) {
         return false;
     }
@@ -469,7 +837,11 @@ async function reconnect(reason: ReconnectReason) {
     const channel = ChannelStore.getChannel(target.channelId);
     if (!channel) {
         reconnectAttempts++;
-        nextAllowedAttemptAt = Date.now() + 10000;
+        nextAllowedAttemptAt = Date.now() + (
+            settings.store.useReconnectDelay
+                ? 10000
+                : 100
+        );
 
         if (reconnectAttempts === 1) {
             notify(
@@ -485,9 +857,10 @@ async function reconnect(reason: ReconnectReason) {
 
     reconnecting = true;
     reconnectAttempts++;
-    nextAllowedAttemptAt = Date.now() + Math.max(
-        1200,
-        configuredReconnectDelayMs()
+    nextAllowedAttemptAt = Date.now() + (
+        settings.store.useReconnectDelay
+            ? Math.max(1200, configuredReconnectDelayMs())
+            : 100
     );
 
     try {
@@ -513,6 +886,7 @@ async function reconnect(reason: ReconnectReason) {
         }
 
         lastObservedChannelId = target.channelId;
+        lastActivityPersistedAt = Date.now();
         reconnectAttempts = 0;
         nextAllowedAttemptAt = 0;
 
@@ -554,17 +928,27 @@ function monitorVoiceState() {
     const currentChannelId = getCurrentVoiceChannelId();
 
     if (currentChannelId) {
+        const now = Date.now();
+
         if (currentChannelId !== lastObservedChannelId) {
             lastObservedChannelId = currentChannelId;
+            lastActivityPersistedAt = now;
             reconnectAttempts = 0;
             nextAllowedAttemptAt = 0;
             void rememberVoiceChannel(currentChannelId);
+        } else if (
+            now - lastActivityPersistedAt >= LAST_ACTIVITY_PERSIST_INTERVAL_MS
+        ) {
+            lastActivityPersistedAt = now;
+            void rememberVoiceChannel(currentChannelId);
         }
+
         return;
     }
 
     if (lastObservedChannelId) {
         lastObservedChannelId = null;
+        markVoiceDisconnected();
 
         if (
             settings.store.reconnectAfterConnectionLoss
@@ -578,6 +962,7 @@ function monitorVoiceState() {
     if (
         settings.store.reconnectAfterConnectionLoss
         && loadedTarget?.armed
+        && isAutomaticReconnectFresh(loadedTarget)
         && Date.now() >= suppressReconnectUntil
         && Date.now() >= nextAllowedAttemptAt
         && reconnectAttempts < Number(settings.store.maxAttempts)
@@ -589,19 +974,32 @@ function monitorVoiceState() {
 
 async function initialise() {
     // Espera a que la cuenta y los stores de Discord estén disponibles.
-    for (let attempt = 0; started && attempt < 20 && !currentUserId(); attempt++) {
-        await new Promise(resolve => window.setTimeout(resolve, 500));
+    for (let attempt = 0; started && attempt < 100 && !currentUserId(); attempt++) {
+        await new Promise(resolve => window.setTimeout(resolve, 100));
     }
 
     if (!started) return;
 
     await loadStoredTarget();
+    const launchIntent = await Native.consumeLaunchIntent();
     patchDisconnectAction();
 
     const currentChannelId = getCurrentVoiceChannelId();
     if (currentChannelId) {
         lastObservedChannelId = currentChannelId;
+        lastActivityPersistedAt = Date.now();
         await rememberVoiceChannel(currentChannelId);
+    } else if (launchIntent === "quit") {
+        await disarmStoredTarget();
+    } else if (launchIntent === "restart-reconnect") {
+        if (loadedTarget?.armed) {
+            await saveTarget({
+                ...loadedTarget,
+                updatedAt: Date.now()
+            });
+        }
+
+        scheduleReconnect("startup", 0);
     } else if (settings.store.reconnectOnStartup) {
         scheduleReconnect("startup");
     }
@@ -653,6 +1051,7 @@ export default definePlugin({
         reconnectAttempts = 0;
         nextAllowedAttemptAt = 0;
         suppressReconnectUntil = 0;
+        lastActivityPersistedAt = 0;
 
         void initialise();
     },
