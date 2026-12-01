@@ -1,0 +1,12 @@
+name: Vencord plugin CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plugin:
+    uses: fevegit/VencordPlugins/.github/workflows/vencord-plugin-ci.yml@bbe2f326b9906968c40db4ea302f602d073ec428
+    with:
+      plugin-name: AutoReconnect
